@@ -26,7 +26,11 @@ export function SnowGlobe({ globeId }: { globeId?: string }) {
   const [drawError, setDrawError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [kept, setKept] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [hearing, setHearing] = useState(false);
   const objectUrl = useRef<string | null>(null);
+  const photoRef = useRef<HTMLInputElement>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
   const music = useMusic();
   const camera = useBlowCamera(() => handleRef.current?.blow());
 
@@ -94,17 +98,8 @@ export function SnowGlobe({ globeId }: { globeId?: string }) {
     }
   }, [globeId]);
 
-  const draw = useCallback(async () => {
-    const subject = description.trim();
-    if (!subject || drawing) return;
-    setDrawing(true);
-    setDrawError(null);
-    try {
-      const response = await fetch("/api/object", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ description: subject }),
-      });
+  const placeDrawing = useCallback(
+    async (response: Response) => {
       if (!response.ok) {
         const data = (await response.json().catch(() => null)) as { error?: string } | null;
         throw new Error(data?.error ?? "The picture didn't come back.");
@@ -120,12 +115,113 @@ export function SnowGlobe({ globeId }: { globeId?: string }) {
       } else {
         setDrawError("This drawing stays on this page. It was not kept.");
       }
-    } catch (error) {
-      setDrawError(error instanceof Error ? error.message : "The picture didn't come back.");
-    } finally {
-      setDrawing(false);
+    },
+    [router, showObject],
+  );
+
+  const drawSubject = useCallback(
+    async (subject: string) => {
+      if (!subject || drawing) return;
+      setDrawing(true);
+      setDrawError(null);
+      try {
+        const response = await fetch("/api/object", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ description: subject }),
+        });
+        await placeDrawing(response);
+      } catch (error) {
+        setDrawError(error instanceof Error ? error.message : "The picture didn't come back.");
+      } finally {
+        setDrawing(false);
+      }
+    },
+    [drawing, placeDrawing],
+  );
+
+  const draw = useCallback(() => drawSubject(description.trim()), [description, drawSubject]);
+
+  const drawPhoto = useCallback(
+    async (file: File) => {
+      if (drawing) return;
+      setDrawing(true);
+      setDrawError(null);
+      try {
+        const body = new FormData();
+        body.set("photo", file);
+        const note = description.trim();
+        if (note) body.set("description", note);
+        const response = await fetch("/api/object", { method: "POST", body });
+        await placeDrawing(response);
+      } catch (error) {
+        setDrawError(error instanceof Error ? error.message : "The picture didn't come back.");
+      } finally {
+        setDrawing(false);
+      }
+    },
+    [description, drawing, placeDrawing],
+  );
+
+  const speak = useCallback(async () => {
+    if (drawing || hearing) return;
+    const active = recorderRef.current;
+    if (active && active.state !== "inactive") {
+      active.stop();
+      return;
     }
-  }, [description, drawing, router, showObject]);
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setDrawError("The microphone is unavailable.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const preferred = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find((type) =>
+        MediaRecorder.isTypeSupported(type),
+      );
+      const recorder = new MediaRecorder(stream, preferred ? { mimeType: preferred } : undefined);
+      const chunks: Blob[] = [];
+      recorderRef.current = recorder;
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) chunks.push(event.data);
+      };
+      recorder.onstop = () => {
+        stream.getTracks().forEach((track) => track.stop());
+        recorderRef.current = null;
+        setListening(false);
+        const audio = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+        if (audio.size === 0) {
+          setDrawError("I didn't catch that. Try again.");
+          return;
+        }
+        setHearing(true);
+        const body = new FormData();
+        body.set("audio", audio, "speech.webm");
+        void fetch("/api/listen", { method: "POST", body })
+          .then(async (response) => {
+            const data = (await response.json().catch(() => null)) as { text?: string; error?: string } | null;
+            if (!response.ok || !data?.text) {
+              throw new Error(data?.error ?? "I didn't catch that. Try again.");
+            }
+            setDescription(data.text);
+            await drawSubject(data.text);
+          })
+          .catch((error: unknown) => {
+            setDrawError(error instanceof Error ? error.message : "I didn't catch that. Try again.");
+          })
+          .finally(() => setHearing(false));
+      };
+      recorder.start();
+      setListening(true);
+      setDrawError(null);
+      window.setTimeout(() => {
+        if (recorder.state !== "inactive") recorder.stop();
+      }, 20_000);
+    } catch {
+      setDrawError("The microphone is unavailable.");
+      setListening(false);
+    }
+  }, [drawing, drawSubject, hearing]);
 
   useEffect(() => {
     if (!globeId) return;
@@ -180,13 +276,17 @@ export function SnowGlobe({ globeId }: { globeId?: string }) {
           aria-live="polite"
           className="mt-3 text-[0.6875rem] font-bold uppercase tracking-[0.16em] text-[#c0d9ea] sm:text-xs"
         >
-          {camera.state === "on"
-            ? "Blow at the camera"
-            : camera.state === "starting"
-              ? "Starting the camera…"
-              : camera.state === "error"
-                ? "Camera unavailable"
-                : "Drag to look around"}
+          {listening
+            ? "Listening…"
+            : hearing
+              ? "Hearing…"
+              : camera.state === "on"
+                ? "Blow at the camera"
+                : camera.state === "starting"
+                  ? "Starting the camera…"
+                  : camera.state === "error"
+                    ? "Camera unavailable"
+                    : "Drag to look around"}
         </p>
       </header>
 
@@ -209,6 +309,36 @@ export function SnowGlobe({ globeId }: { globeId?: string }) {
               void draw();
             }}
           >
+            <button
+              type="button"
+              onClick={() => photoRef.current?.click()}
+              disabled={drawing || listening || hearing}
+              className="flex min-h-11 shrink-0 items-center rounded px-2.5 text-sm font-bold outline-none hover:bg-[#1b3c5d] focus-visible:ring-2 focus-visible:ring-[#ffc061] focus-visible:ring-offset-2 focus-visible:ring-offset-[#07182e] disabled:opacity-60"
+            >
+              Photo
+            </button>
+            <button
+              type="button"
+              onClick={() => void speak()}
+              aria-pressed={listening}
+              disabled={drawing || hearing}
+              className={`flex min-h-11 shrink-0 items-center rounded px-2.5 text-sm font-bold outline-none focus-visible:ring-2 focus-visible:ring-[#ffc061] focus-visible:ring-offset-2 focus-visible:ring-offset-[#07182e] disabled:opacity-60 ${
+                listening ? "bg-[#1b3c5d] text-[#ffc061]" : "hover:bg-[#1b3c5d]"
+              }`}
+            >
+              {listening ? "Stop" : "Speak"}
+            </button>
+            <input
+              ref={photoRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp,image/gif"
+              className="sr-only"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (file) void drawPhoto(file);
+              }}
+            />
             <label className="sr-only" htmlFor="object-description">
               Object to draw
             </label>
@@ -218,15 +348,15 @@ export function SnowGlobe({ globeId }: { globeId?: string }) {
               onChange={(event) => setDescription(event.target.value)}
               maxLength={200}
               placeholder="A cat, a cup of coffee, a train"
-              disabled={drawing}
+              disabled={drawing || listening || hearing}
               className="min-h-11 min-w-0 flex-1 rounded bg-transparent px-3 text-sm outline-none placeholder:text-[#c0d9ea]/70 focus-visible:ring-2 focus-visible:ring-[#ffc061] disabled:opacity-60"
             />
             <button
               type="submit"
-              disabled={drawing || description.trim().length === 0}
+              disabled={drawing || listening || hearing || description.trim().length === 0}
               className="flex min-h-11 shrink-0 items-center rounded bg-[#ffc061] px-3 text-sm font-bold text-[#07182e] outline-none hover:bg-[#ffd48f] focus-visible:ring-2 focus-visible:ring-[#ffc061] focus-visible:ring-offset-2 focus-visible:ring-offset-[#07182e] disabled:opacity-60"
             >
-              {drawing ? "Drawing…" : "Draw"}
+              {drawing ? "Drawing…" : hearing ? "Hearing…" : "Draw"}
             </button>
             <button
               type="button"

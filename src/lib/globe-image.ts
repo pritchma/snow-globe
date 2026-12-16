@@ -45,6 +45,29 @@ export async function drawObject(description: string, modelId: string) {
   return knockOutBackdrop(bytes);
 }
 
+/**
+ * The same model, with the photo as the subject. The style guide still leads
+ * the prompt, so the redraw stays a cut-out in the café look.
+ */
+export async function drawFromPhoto(photo: Buffer, note: string) {
+  const style = await readStyleGuide();
+  const prepared = await sharp(photo)
+    .rotate()
+    .resize(1024, 1024, { fit: "inside", withoutEnlargement: true })
+    .png()
+    .toBuffer();
+  const subject = note.trim() || "Whatever is in the photo";
+  const result = await generateImage({
+    model: DEFAULT_IMAGE_MODEL,
+    prompt: {
+      images: [prepared],
+      text: `${imagePrompt(style, subject)}\n\nRedraw the attached photo. Keep that subject, and only that subject.`,
+    },
+    size: "1024x1024",
+  });
+  return knockOutBackdrop(Buffer.from(result.image.uint8Array));
+}
+
 async function drawRaster(style: string, description: string, modelId: string) {
   const result = await generateImage({
     model: modelId,
