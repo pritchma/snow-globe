@@ -36,7 +36,7 @@ export async function POST(request: Request) {
       {
         error: credit
           ? "That model is outside the free credit. Try another."
-          : "The picture didn't come back. Try the description again.",
+          : message || "The picture didn't come back. Try the description again.",
       },
       { status: credit ? 402 : 502 },
     );

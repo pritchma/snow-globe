@@ -58,19 +58,24 @@ async function drawArrow(style: string, description: string, modelId: string) {
   const result = await generateText({
     model: modelId,
     system: style,
-    prompt: `Draw this as one SVG illustration and return only the SVG. ${description}`,
+    prompt: `Draw this as one SVG illustration and return only the SVG markup. ${description}`,
   });
   const svg = result.text.match(/<svg[\s\S]*<\/svg>/i)?.[0];
   if (!svg) {
-    throw new Error("Arrow did not return an SVG illustration.");
+    throw new Error(`Arrow returned text, not an SVG (${result.text.trim().slice(0, 120)})`);
   }
-  return sharp(Buffer.from(svg))
-    .resize(1024, 1024, {
-      fit: "contain",
-      background: { r: 0, g: 0, b: 0, alpha: 0 },
-    })
-    .png()
-    .toBuffer();
+  try {
+    return await sharp(Buffer.from(svg))
+      .resize(1024, 1024, {
+        fit: "contain",
+        background: { r: 0, g: 0, b: 0, alpha: 0 },
+      })
+      .png()
+      .toBuffer();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "unknown";
+    throw new Error(`Arrow SVG could not be rasterized: ${message}`);
+  }
 }
 
 /** Turns a flat white or black backdrop into transparency, and leaves the drawing. */
