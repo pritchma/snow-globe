@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { startBlowDetector } from "./blow-detector";
 import { useMusic } from "./music";
@@ -11,16 +12,20 @@ const SCENE = "/scene/cabin.png";
 type CameraState = "off" | "starting" | "on" | "error";
 
 /**
- * The snow globe on the desk under the winter window, with a cabin inside.
+ * The snow globe on the desk under the winter window.
+ * The cabin is where everyone starts. A kept globe opens on its own object.
  * Shake it, blow on it (with the button or into the camera), and listen.
  */
-export function SnowGlobe() {
+export function SnowGlobe({ globeId }: { globeId?: string }) {
+  const router = useRouter();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const handleRef = useRef<SnowGlobeHandle | null>(null);
   const [ready, setReady] = useState(false);
   const [description, setDescription] = useState("");
   const [drawing, setDrawing] = useState(false);
   const [drawError, setDrawError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [kept, setKept] = useState(false);
   const objectUrl = useRef<string | null>(null);
   const music = useMusic();
   const camera = useBlowCamera(() => handleRef.current?.blow());
@@ -28,7 +33,7 @@ export function SnowGlobe() {
   useEffect(() => {
     const handle = createSnowGlobe(canvasRef.current!, () => setReady(true));
     handleRef.current = handle;
-    handle.setObject(SCENE);
+    if (!globeId) handle.setObject(SCENE);
 
     const onKey = (event: KeyboardEvent) => {
       if (event.repeat || (event.target as HTMLElement).closest("button, input, textarea")) return;
@@ -46,7 +51,7 @@ export function SnowGlobe() {
       handleRef.current = null;
       handle.dispose();
     };
-  }, []);
+  }, [globeId]);
 
   const toggleCamera = camera.toggle;
   const toggleMusic = music.toggle;
@@ -65,13 +70,29 @@ export function SnowGlobe() {
   }, []);
 
   const showCabin = useCallback(() => {
+    setDrawError(null);
+    setDescription("");
+    if (globeId) {
+      router.push("/");
+      return;
+    }
     if (objectUrl.current) {
       URL.revokeObjectURL(objectUrl.current);
       objectUrl.current = null;
     }
-    setDrawError(null);
     showObject(SCENE);
-  }, [showObject]);
+  }, [globeId, router, showObject]);
+
+  const copyLink = useCallback(async () => {
+    if (!globeId) return;
+    try {
+      await navigator.clipboard.writeText(new URL(`/g/${globeId}`, window.location.origin).href);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setDrawError("Couldn't copy the link.");
+    }
+  }, [globeId]);
 
   const draw = useCallback(async () => {
     const subject = description.trim();
@@ -88,17 +109,49 @@ export function SnowGlobe() {
         const data = (await response.json().catch(() => null)) as { error?: string } | null;
         throw new Error(data?.error ?? "The picture didn't come back.");
       }
+      const keptId = response.headers.get("X-Globe-Id");
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
       if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
       objectUrl.current = url;
       showObject(url);
+      if (keptId) {
+        router.push(`/g/${keptId}`);
+      } else {
+        setDrawError("This drawing stays on this page. It was not kept.");
+      }
     } catch (error) {
       setDrawError(error instanceof Error ? error.message : "The picture didn't come back.");
     } finally {
       setDrawing(false);
     }
-  }, [description, drawing, showObject]);
+  }, [description, drawing, router, showObject]);
+
+  useEffect(() => {
+    if (!globeId) return;
+    const controller = new AbortController();
+    (async () => {
+      try {
+        const response = await fetch(`/api/globes/${globeId}`, { signal: controller.signal });
+        if (!response.ok) {
+          setKept(false);
+          setDrawError("That globe is not here.");
+          handleRef.current?.setObject(SCENE);
+          return;
+        }
+        const data = (await response.json()) as { description?: string };
+        if (typeof data.description === "string") setDescription(data.description);
+        handleRef.current?.setObject(`/api/globes/${globeId}/image`);
+        setKept(true);
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        setKept(false);
+        setDrawError(error instanceof Error ? error.message : "That globe is not here.");
+        handleRef.current?.setObject(SCENE);
+      }
+    })();
+    return () => controller.abort();
+  }, [globeId]);
 
   useEffect(
     () => () => {
@@ -183,6 +236,15 @@ export function SnowGlobe() {
               Cabin
             </button>
           </form>
+          {kept ? (
+            <button
+              type="button"
+              onClick={() => void copyLink()}
+              className="text-xs font-bold text-[#ffc061] underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ffc061]"
+            >
+              {copied ? "Link copied" : "Copy link"}
+            </button>
+          ) : null}
           {drawError ? (
             <p className="text-center text-xs font-bold text-[#ffc061]" role="alert">
               {drawError}

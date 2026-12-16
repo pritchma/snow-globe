@@ -1,4 +1,5 @@
 import { drawObject, DEFAULT_IMAGE_MODEL, isImageModel } from "@/lib/globe-image";
+import { saveGlobe } from "@/lib/globes";
 
 export const maxDuration = 60;
 
@@ -22,10 +23,17 @@ export async function POST(request: Request) {
 
   try {
     const png = await drawObject(description, model);
+    let id: string | null = null;
+    try {
+      id = await saveGlobe(description, png);
+    } catch (error) {
+      console.error("Could not keep the globe", error);
+    }
     return new Response(new Uint8Array(png), {
       headers: {
         "Content-Type": "image/png",
         "Cache-Control": "no-store",
+        ...(id ? { "X-Globe-Id": id } : {}),
       },
     });
   } catch (error) {

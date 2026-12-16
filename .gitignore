@@ -37,6 +37,9 @@ yarn-error.log*
 # vercel
 .vercel
 
+# globes kept on this machine when Neon and Blob are not set
+.data/
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts
