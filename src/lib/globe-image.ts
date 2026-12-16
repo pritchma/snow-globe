@@ -4,8 +4,9 @@ import { generateImage, generateText } from "ai";
 import sharp from "sharp";
 
 /**
- * Kept after drawing the same cat with MAI Image, Recraft, and QuiverAI Arrow.
- * Updated once those three pictures have been compared.
+ * MAI Image. The same cat from Recraft arrived as a whole café, with a
+ * machine, a cup, and a croissant. MAI drew one cat on the snow, with a
+ * clear ground, so it is the default.
  */
 export const DEFAULT_IMAGE_MODEL = "microsoft/mai-image-2.7";
 
@@ -113,17 +114,17 @@ export async function knockOutBackdrop(bytes: Buffer) {
     ),
   );
   const luma = (average[0] + average[1] + average[2]) / 3;
-  const flatBackdrop = spread <= 12 && (luma >= 248 || luma <= 8);
-  if (!flatBackdrop) return sharp(bytes).png().toBuffer();
+  const flatLight = spread <= 20 && luma >= 226;
+  const flatDark = spread <= 12 && luma <= 10;
+  if (!flatLight && !flatDark) return sharp(bytes).png().toBuffer();
 
   const matches = (x: number, y: number) => {
     const pixel = at(x, y);
     if (pixel[3] < 16) return true;
-    return (
-      Math.abs(pixel[0] - average[0]) <= 14 &&
-      Math.abs(pixel[1] - average[1]) <= 14 &&
-      Math.abs(pixel[2] - average[2]) <= 14
-    );
+    const chroma = Math.max(pixel[0], pixel[1], pixel[2]) - Math.min(pixel[0], pixel[1], pixel[2]);
+    const pixelLuma = (pixel[0] + pixel[1] + pixel[2]) / 3;
+    // A pale gray field is the box. Warm paper, snow, and the drawing stay.
+    return chroma <= 14 && Math.abs(pixelLuma - luma) <= 22;
   };
 
   const seen = new Uint8Array(width * height);
