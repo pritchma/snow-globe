@@ -18,6 +18,10 @@ export function SnowGlobe() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const handleRef = useRef<SnowGlobeHandle | null>(null);
   const [ready, setReady] = useState(false);
+  const [description, setDescription] = useState("");
+  const [drawing, setDrawing] = useState(false);
+  const [drawError, setDrawError] = useState<string | null>(null);
+  const objectUrl = useRef<string | null>(null);
   const music = useMusic();
   const camera = useBlowCamera(() => handleRef.current?.blow());
 
@@ -27,7 +31,7 @@ export function SnowGlobe() {
     handle.setObject(SCENE);
 
     const onKey = (event: KeyboardEvent) => {
-      if (event.repeat || (event.target as HTMLElement).closest("button")) return;
+      if (event.repeat || (event.target as HTMLElement).closest("button, input, textarea")) return;
       if (event.code === "Space") {
         event.preventDefault();
         handle.shake();
@@ -48,13 +52,60 @@ export function SnowGlobe() {
   const toggleMusic = music.toggle;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.repeat || (event.target as HTMLElement).closest("button")) return;
+      if (event.repeat || (event.target as HTMLElement).closest("button, input, textarea")) return;
       if (event.code === "KeyC") toggleCamera();
       else if (event.code === "KeyM") toggleMusic();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [toggleCamera, toggleMusic]);
+
+  const showObject = useCallback((src: string) => {
+    handleRef.current?.setObject(src);
+  }, []);
+
+  const showCabin = useCallback(() => {
+    if (objectUrl.current) {
+      URL.revokeObjectURL(objectUrl.current);
+      objectUrl.current = null;
+    }
+    setDrawError(null);
+    showObject(SCENE);
+  }, [showObject]);
+
+  const draw = useCallback(async () => {
+    const subject = description.trim();
+    if (!subject || drawing) return;
+    setDrawing(true);
+    setDrawError(null);
+    try {
+      const response = await fetch("/api/object", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ description: subject }),
+      });
+      if (!response.ok) {
+        const data = (await response.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(data?.error ?? "The picture didn't come back.");
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
+      objectUrl.current = url;
+      showObject(url);
+    } catch (error) {
+      setDrawError(error instanceof Error ? error.message : "The picture didn't come back.");
+    } finally {
+      setDrawing(false);
+    }
+  }, [description, drawing, showObject]);
+
+  useEffect(
+    () => () => {
+      if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
+    },
+    [],
+  );
 
   return (
     <div className="relative h-dvh w-full overflow-hidden bg-background text-foreground">
@@ -97,7 +148,47 @@ export function SnowGlobe() {
           ready ? "translate-y-0 opacity-100" : "translate-y-3 opacity-0"
         }`}
       >
-        <div className="pointer-events-auto relative flex max-w-full items-center gap-1 rounded-md border border-[#5b7d9c] bg-[#0c2038] p-1.5 shadow-[0_3px_0_#050f1e,0_12px_30px_#030d1c,inset_0_0_0_2px_#182f47]">
+        <div className="pointer-events-auto flex w-full max-w-xl flex-col items-center gap-2">
+          <form
+            className="flex w-full items-center gap-1 rounded-md border border-[#5b7d9c] bg-[#0c2038] p-1.5 shadow-[0_3px_0_#050f1e,0_12px_30px_#030d1c,inset_0_0_0_2px_#182f47]"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void draw();
+            }}
+          >
+            <label className="sr-only" htmlFor="object-description">
+              Object to draw
+            </label>
+            <input
+              id="object-description"
+              value={description}
+              onChange={(event) => setDescription(event.target.value)}
+              maxLength={200}
+              placeholder="A cat, a cup of coffee, a train"
+              disabled={drawing}
+              className="min-h-11 min-w-0 flex-1 rounded bg-transparent px-3 text-sm outline-none placeholder:text-[#c0d9ea]/70 focus-visible:ring-2 focus-visible:ring-[#ffc061] disabled:opacity-60"
+            />
+            <button
+              type="submit"
+              disabled={drawing || description.trim().length === 0}
+              className="flex min-h-11 shrink-0 items-center rounded bg-[#ffc061] px-3 text-sm font-bold text-[#07182e] outline-none hover:bg-[#ffd48f] focus-visible:ring-2 focus-visible:ring-[#ffc061] focus-visible:ring-offset-2 focus-visible:ring-offset-[#07182e] disabled:opacity-60"
+            >
+              {drawing ? "Drawing…" : "Draw"}
+            </button>
+            <button
+              type="button"
+              onClick={showCabin}
+              className="flex min-h-11 shrink-0 items-center rounded px-3 text-sm font-bold outline-none hover:bg-[#1b3c5d] focus-visible:ring-2 focus-visible:ring-[#ffc061] focus-visible:ring-offset-2 focus-visible:ring-offset-[#07182e]"
+            >
+              Cabin
+            </button>
+          </form>
+          {drawError ? (
+            <p className="text-center text-xs font-bold text-[#ffc061]" role="alert">
+              {drawError}
+            </p>
+          ) : null}
+        <div className="relative flex max-w-full items-center gap-1 rounded-md border border-[#5b7d9c] bg-[#0c2038] p-1.5 shadow-[0_3px_0_#050f1e,0_12px_30px_#030d1c,inset_0_0_0_2px_#182f47]">
           <ControlButton
             label="Shake"
             hint="Space"
@@ -131,6 +222,7 @@ export function SnowGlobe() {
             <circle cx="16.5" cy="15.5" r="2.5" />
             {!music.on && <path d="M4 4l16 16" />}
           </ControlButton>
+        </div>
         </div>
       </div>
     </div>
